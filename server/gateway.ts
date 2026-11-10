@@ -1,7 +1,8 @@
+import {workspaceAction, type Workspace} from './workspace';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type RequestListener } from 'node:http';
 import { Readable } from 'node:stream';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { RunAgentInputSchema } from '@ag-ui/core/schemas';
 import { z } from 'zod/v4';
@@ -13,6 +14,7 @@ export const GatewayConfig = z.object({
     const url = new URL(value);
     return url.protocol === 'http:' && url.hostname === '127.0.0.1';
   }),
+  verificationUrl: z.string().url().refine(value => new URL(value).hostname === '127.0.0.1' && new URL(value).protocol === 'http:').optional(),
   tokens: z.record(z.string(), z.string().min(32)),
 });
 
@@ -27,10 +29,10 @@ async function body(request: IncomingMessage) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
 }
 
-export function gatewayHandler(config: z.infer<typeof GatewayConfig>, policy: ListenerPolicy, webRoot?: string): RequestListener {
+export function gatewayHandler(config: z.infer<typeof GatewayConfig>, policy: ListenerPolicy, webRoot?: string, services?: Workspace): RequestListener {
   const external = policy.kind === 'privateProxy' ? new URL(policy.settings.origin) : null;
-  const hashes = Object.values(config.tokens).map(token => ({
-    token, hash: createHash('sha256').update(token).digest(),
+  const hashes = Object.entries(config.tokens).map(([principal, token]) => ({
+    principal, token, hash: createHash('sha256').update(token).digest(),
   }));
   return async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -56,9 +58,18 @@ export function gatewayHandler(config: z.infer<typeof GatewayConfig>, policy: Li
       catch { return send(400, 'invalid_path'); }
       const path = resolve(root, '.' + pathname);
       if (!path.startsWith(root + sep)) return send(404, 'not_found');
+      const asset = path.slice(root.length);
+      const mime: Record<string, string> = {'.js': 'text/javascript', '.ttf': 'font/ttf', '.css': 'text/css',
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2'};
+      const contentType = asset === '/index.html' ? 'text/html' :
+        asset === '/metadata.json' ? 'application/json' :
+        asset.startsWith('/_expo/static/') || asset.startsWith('/assets/') ? mime[extname(path)] : undefined;
+      if (!contentType) return send(404, 'not_found');
       try {
-        const content = await readFile(path);
-        response.setHeader('Content-Type', extname(path) === '.js' ? 'text/javascript' : extname(path) === '.html' ? 'text/html' : 'application/octet-stream');
+        const file = await realpath(path);
+        if (!file.startsWith(await realpath(root) + sep)) return send(404, 'not_found');
+        const content = await readFile(file);
+        response.setHeader('Content-Type', contentType);
         response.end(content);
       } catch { send(404, 'not_found'); }
       return;
@@ -70,6 +81,51 @@ export function gatewayHandler(config: z.infer<typeof GatewayConfig>, policy: Li
     const allowedOrigin = external?.origin ?? `http://${request.headers.host}`;
     if (request.headers.origin !== undefined && request.headers.origin !== allowedOrigin) {
       return send(403, 'origin_rejected');
+    }
+    if (/^\/api\/(?:session|catalog|factory|secrets|chats(?:\/.*)?)$/.test(url.pathname)) {
+      if (url.search) return send(404, 'not_found');
+      if (credential.principal !== 'owner') return send(403, 'workspace_owner_required');
+      const result = await workspaceAction(services, url.pathname, request.method, request, body);
+      response.writeHead(result.status, {'Content-Type': 'application/json'});
+      response.end(JSON.stringify(result.data));
+      return;
+    }
+    const verification = /^\/api\/verification\/(template|admit|cancel|snapshot|events)$/.exec(url.pathname);
+    if (verification) {
+      if (!config.verificationUrl) return send(404, 'verification_not_installed');
+      if (request.method !== 'POST' || url.search) return send(405, 'method_not_allowed');
+      try {
+        const payload = await body(request);
+        const action = verification[1];
+        let forwarded = payload;
+        if (action === 'events') {
+          const observation = RunAgentInputSchema.parse(payload);
+          if (observation.messages.length || observation.tools.length || observation.context.length || Object.keys(observation.state ?? {}).length || Object.keys(observation.forwardedProps ?? {}).length) return send(400, 'observation_only');
+          forwarded = {conversation_id: observation.threadId};
+        }
+        const upstream = await fetch(config.verificationUrl + '/' + (action === 'events' ? 'snapshot' : action), {
+          method: 'POST', redirect: 'manual',
+          headers: {Authorization: `Bearer ${credential.token}`, 'Content-Type': 'application/json'},
+          body: JSON.stringify(forwarded), signal: AbortSignal.timeout(40_000),
+        });
+        const result: unknown = await upstream.json();
+        if (action === 'events' && upstream.ok) {
+          const observation = RunAgentInputSchema.parse(payload);
+          response.writeHead(200, {'Content-Type': 'text/event-stream'});
+          for (const event of [
+            {type: 'RUN_STARTED', threadId: observation.threadId, runId: observation.runId},
+            {type: 'STATE_SNAPSHOT', snapshot: {verification: result}},
+            {type: 'RUN_FINISHED', threadId: observation.threadId, runId: observation.runId},
+          ]) response.write(`data: ${JSON.stringify(event)}\n\n`);
+          response.end();
+        } else {
+          response.writeHead(upstream.status, {'Content-Type': 'application/json'});
+          response.end(JSON.stringify(result));
+        }
+      } catch {
+        send(503, 'acknowledgement_unknown_retry_same_request');
+      }
+      return;
     }
     const match = /^\/api\/conversations(?:\/([0-9a-f-]{36})(?:\/(inputs|decision|events|cancel))?)?$/.exec(url.pathname);
     if (!match || url.search) return send(404, 'not_found');
@@ -132,12 +188,12 @@ export function gatewayHandler(config: z.infer<typeof GatewayConfig>, policy: Li
   };
 }
 
-export function gateway(config: z.infer<typeof GatewayConfig>, webRoot?: string) {
-  return createServer(gatewayHandler(config, {kind: 'loopback'}, webRoot));
+export function gateway(config: z.infer<typeof GatewayConfig>, webRoot?: string, services?: Workspace) {
+  return createServer(gatewayHandler(config, {kind: 'loopback'}, webRoot, services));
 }
 
-export function privateGateway(config: z.infer<typeof GatewayConfig>, settings: ProxySettings, webRoot?: string) {
-  const server = createServer(gatewayHandler(config, {kind: 'privateProxy', settings}, webRoot));
+export function privateGateway(config: z.infer<typeof GatewayConfig>, settings: ProxySettings, webRoot?: string, services?: Workspace) {
+  const server = createServer(gatewayHandler(config, {kind: 'privateProxy', settings}, webRoot, services));
   server.on('connection', socket => {
     const source = socket.remoteAddress?.replace(/^::ffff:/, '') ?? '';
     if (source !== '127.0.0.1') socket.destroy();

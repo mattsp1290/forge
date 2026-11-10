@@ -151,7 +151,7 @@ test('a stream transport failure and failed reconnect GET recover without resubm
     }
     if (url.endsWith('/inputs')) inputs++;
     const response = await fetch(url, init);
-    if (!url.endsWith('/events')) return response;
+    if (!url.endsWith(`/api/conversations/${id}/events`)) return response;
     observations++;
     if (observations !== 1 || !response.body) return response;
     const reader = response.body.getReader();

@@ -2,6 +2,7 @@ import { HttpAgent, type HttpAgentFetchFn } from '@ag-ui/client';
 import type { Message } from '@ag-ui/core';
 import { MessageSchema } from '@ag-ui/core/schemas';
 import { z } from 'zod/v4';
+import {VerificationClient} from './verification';
 import { Snapshot, type Conversation, type Decision, type Prompt } from './contract';
 
 export type ViewState = {
@@ -20,7 +21,10 @@ export class ConversationClient {
   private generation = 0;
   private listeners = new Set<() => void>();
   private value: ViewState = {connection: 'offline', conversation: null, messages: [], notice: '', pendingPrompt: null};
-  constructor(readonly url: string, private token: string, readonly id: string, private transport: HttpAgentFetchFn = (url, init) => globalThis.fetch(url, init)) {}
+  constructor(readonly url: string, private token: string, readonly id: string, private transport: HttpAgentFetchFn = (url, init) => globalThis.fetch(url, init)) {
+    this.verification = new VerificationClient(url, token, id, transport);
+  }
+  readonly verification: VerificationClient;
   getSnapshot = () => this.value;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private patch(patch: Partial<ViewState>) {
@@ -58,6 +62,7 @@ export class ConversationClient {
   }
   async refresh() { this.accept(Snapshot.parse(await this.request(`/${this.id}`))); }
   disconnect() {
+    this.verification.disconnect();
     this.generation++;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -68,6 +73,7 @@ export class ConversationClient {
   async connect() {
     this.disconnect();
     const generation = this.generation;
+    this.verification.connect();
     this.patch({connection: 'connecting'});
     try {
       const snapshot = Snapshot.parse(await this.request(`/${this.id}`));

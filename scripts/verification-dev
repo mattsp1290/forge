@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+repo=$PWD
+crew=$(cat .local/dependency-path)
+producer=${BIRBVERIFY_EXPORT:-$(cat .local/verification-dependency-path)}
+python3 scripts/check-dependency.py "$crew"
+export DD_INSTRUMENT_SERVICE_WITH_APM=false DD_INJECTION_ENABLED=false DD_TRACE_ENABLED=false DD_INSTRUMENTATION_TELEMETRY_ENABLED=false
+unset LD_PRELOAD NODE_OPTIONS PYTHONPATH
+cd "$crew"
+exec .venv/bin/python -I "$repo/scripts/verification-runtime.py" "$repo" "$producer"

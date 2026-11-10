@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+revision=a70315a276837ffdde32049fdb77670a3468e151
+source=${BIRBVERIFY_SOURCE:-../birbverify}
+mkdir -p .local
+root=$(mktemp -d /tmp/birbforge-verification-XXXXXX)
+git -C "$source" archive --output="$root/source.tar" "$revision"
+tar -xf "$root/source.tar" -C "$root"
+(cd "$root" && scripts/setup)
+printf '%s\n' "$revision" > "$root/.birbforge-revision"
+printf '%s\n' "$root" > .local/verification-dependency-path

@@ -1,0 +1,3 @@
+ts	phase	decision	why	evidence	result
+2026-11-06T00:00:00Z	frame	Use the exact requested base and isolated producer export	Preserve owner work and pin concrete schemas	33d47201fbe9967dd9642f6c836cd2e768bd00c1	base verified; timestamp is session date only
+2026-11-06T18:28:08.775478+00:00	frame	Correct initial trail timestamp	Initial row date was a session date placeholder, not an observed event time	docs/verification-queue/decisions.tsv	initial base check preceded this timestamp

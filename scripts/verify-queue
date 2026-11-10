@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+root=${BIRBVERIFY_EXPORT:-$(cat .local/verification-dependency-path)}
+env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 PYTHONPATH="$PWD" \
+  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 DD_INSTRUMENT_SERVICE_WITH_APM=false DD_INJECTION_ENABLED=false DD_TRACE_ENABLED=false \
+  DD_INSTRUMENTATION_TELEMETRY_ENABLED=false \
+  "$root/.venv/bin/python" -m pytest -p pytest_asyncio.plugin -o asyncio_default_fixture_loop_scope=function -q tests/verification "$@"
