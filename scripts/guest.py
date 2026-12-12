@@ -25,7 +25,7 @@ TOOLS = (
     ('rg', 'https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-aarch64-unknown-linux-gnu.tar.gz',
      '2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e',
      'ripgrep-15.1.0-aarch64-unknown-linux-gnu/rg'),
-    ('bn', 'https://github.com/mattsp1290/beans/releases/download/v0.3.0/bn-linux-aarch64',
+    ('bn', 'https://github.com/operatorworks/beans/releases/download/v0.3.0/bn-linux-aarch64',
      '1781e4b56f7b323a6f509515895d6001edefb151f8a393f7d4004755b7e8ceed', None),
 )
 
