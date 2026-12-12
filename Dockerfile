@@ -2,7 +2,7 @@ ARG NODE_IMAGE
 ARG CREW_IMAGE
 ARG RUST_IMAGE
 FROM ${RUST_IMAGE} AS beans
-ARG BEANS_REPOSITORY=https://github.com/mattsp1290/beans.git
+ARG BEANS_REPOSITORY=https://github.com/operatorworks/beans.git
 ARG BEANS_COMMIT=bb55b2aa253a63cb18d8e4357ca8958d3fd5ad0b
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/beans
